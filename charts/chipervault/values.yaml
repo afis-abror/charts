@@ -1,0 +1,153 @@
+# Default values for the chipervault chart.
+# Override per environment with -f values-prod.yaml or --set.
+
+replicaCount: 3
+
+image:
+  repository: afisme/chipervault
+  tag: "latest"
+  pullPolicy: Always
+
+imagePullSecrets:
+  - name: regcred
+
+nameOverride: ""
+fullnameOverride: ""
+
+# ─── Raft cluster ─────────────────────────────────────────────────────────────
+raft:
+  enabled: true
+  # gRPC port INSIDE the pod (raft node-to-node). The headless service exposes it.
+  port: 9300
+  heartbeatIntervalMs: 500
+  electionTimeoutMinMs: 1500
+  electionTimeoutMaxMs: 3000
+  snapshotThreshold: 200
+  # Single-node durability: keep true only when replicaCount == 1.
+  syncLogWrites: false
+  maxPayloadEntries: 300
+  compression: lz4
+  # Seconds a follower keeps retrying registration before giving up (0 = retry forever).
+  selfRegisterTimeoutSecs: 0
+
+# ─── Vault bootstrap ─────────────────────────────────────────────────────────
+# Ordinal 0 bootstraps the vault and writes shares to the shared secret dir;
+# every other pod auto-unseals from the same file. Requires a
+# ReadWriteMany-capable volume class (NFS, EFS, CephFS, ...).
+bootstrap:
+  keyPath: /var/run/chipervault/secret/root_key.json
+  # Shamir shares config passed to vault bootstrap.
+  sharesTotal: 5
+  sharesThreshold: 3
+
+# ─── Storage ──────────────────────────────────────────────────────────────────
+storage:
+  driver: embedded
+  # PVC template for each replica's embedded RocksDB + raft log.
+  # Size generously: raft log + tantivy index + snapshots.
+  dataVolumeSize: 10Gi
+  # Storage class for per-pod data. Leave empty for cluster default.
+  dataVolumeClass: longhorn
+  # Storage class for the shared unseal-shares volume. MUST support RWX.
+  secretVolumeClass: longhorn
+  secretVolumeSize: 1Gi
+
+# ─── Server / API ─────────────────────────────────────────────────────────────
+server:
+  httpPort: 9191
+  metricsEnabled: true
+  cookieSecure: true
+
+# ─── License ──────────────────────────────────────────────────────────────────
+# Create the secret first:
+#   kubectl create secret generic chipervault-license --from-file=license.pem=./license.pem
+license:
+  existingSecret: chipervault-license
+  secretKey: license.pem
+
+# ─── haproxy leader-pinned API routing ───────────────────────────────────────
+haproxy:
+  enabled: true
+  image:
+    repository: haproxytech/haproxy-alpine
+    tag: "2.9"
+  service:
+    type: ClusterIP
+    # Switch to LoadBalancer/NodePort to expose externally.
+    port: 9191
+  stats:
+    enabled: true
+    port: 8404
+  checkIntervalSeconds: 1
+
+# ─── Root password bootstrap ─────────────────────────────────────────────────
+# Only used on first unseal. Prefer an existing secret in production.
+rootPassword: simroot123
+rootPasswordExistingSecret: ""
+rootPasswordSecretKey: ROOT_PASS
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    memory: 2Gi
+
+podAnnotations: {}
+
+podSecurityContext:
+  fsGroup: 1000
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: false
+
+# Node selection. Three layers, all optional and combinable:
+#
+# 1. nodeAffinity.hostnames — simple hostname allow-list (renders a
+#    required kubernetes.io/hostname In expression). Empty list + enabled
+#    = no constraint.
+# 2. nodeAffinity.extra — raw nodeAffinity terms merged in verbatim for
+#    anything the hostname list can't express (labels, weight, prefer).
+# 3. nodeSelector — plain label key/values (and/or with the affinity).
+#
+# Override hostnames per environment, e.g.:
+#   nodeAffinity:
+#     hostnames: [k8s-a, k8s-b, k8s-c]
+nodeAffinity:
+  enabled: true
+  hostnames: []
+  # extra:
+  #   requiredDuringSchedulingIgnoredDuringExecution:
+  #     nodeSelectorTerms:
+  #       - matchExpressions:
+  #           - key: node-type
+  #             operator: In
+  #             values: [vault]
+nodeSelector: {}
+tolerations: []
+
+# Disperse replicas across nodes (anti-affinity). Set false for single-node clusters.
+podAntiAffinity:
+  enabled: true
+  topologyKey: kubernetes.io/hostname
+
+priorityClassName: ""
+
+# Wait for the quorum before serving writes on bootstrap (cluster-init).
+quorumWaitTimeoutSecs: 600
+initialSyncTimeoutSecs: 600
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+logLevel: info
+logFormat: pretty

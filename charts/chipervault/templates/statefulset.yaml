@@ -1,0 +1,201 @@
+{{/*
+Cluster of N raft nodes: bootstrap ordinal 0, others join and get promoted.
+StatefulSet ordinal drives per-node env; shared RWX PVC carries the unseal
+shares from the bootstrap node to followers (auto-unseal).
+*/}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "chipervault.fullname" . }}
+  labels:
+    {{- include "chipervault.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "chipervault.fullname" . }}-headless
+  replicas: {{ .Values.replicaCount }}
+  podManagementPolicy: OrderedReady
+  selector:
+    matchLabels:
+      {{- include "chipervault.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "chipervault.selectorLabels" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "chipervault.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.priorityClassName }}
+      priorityClassName: {{ .Values.priorityClassName }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- $hostnameList := list }}
+      {{- if .Values.nodeAffinity.enabled }}
+        {{- $hostnameList = .Values.nodeAffinity.hostnames | default list }}
+      {{- end }}
+      {{- $hasHostnameTerm := and $hostnameList (gt (len $hostnameList) 0) }}
+      {{- $hasExtra := and .Values.nodeAffinity.extra (gt (len .Values.nodeAffinity.extra) 0) }}
+      {{- $hasAntiAffinity := and .Values.podAntiAffinity.enabled (gt (int .Values.replicaCount) 1) }}
+      {{- $hasSelector := gt (len .Values.nodeSelector) 0 }}
+      {{- if or $hasHostnameTerm $hasExtra $hasAntiAffinity $hasSelector }}
+      affinity:
+        {{- if or $hasHostnameTerm $hasExtra }}
+        nodeAffinity:
+          {{- if $hasHostnameTerm }}
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      {{- range $hostnameList }}
+                      - {{ . | quote }}
+                      {{- end }}
+          {{- end }}
+          {{- if $hasExtra }}
+          {{- toYaml .Values.nodeAffinity.extra | nindent 10 }}
+          {{- end }}
+        {{- end }}
+        {{- if $hasAntiAffinity }}
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  {{- include "chipervault.selectorLabels" . | nindent 18 }}
+              topologyKey: {{ .Values.podAntiAffinity.topologyKey }}
+        {{- end }}
+      {{- end }}
+      {{- if $hasSelector }}
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: chipervault
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              POD_ORDINAL=${HOSTNAME##*-}
+              export EP_STORAGE__RAFT__NODE_ID=$((POD_ORDINAL + 1))
+              export EP_STORAGE__RAFT__IS_BOOTSTRAP_NODE=$([[ "$POD_ORDINAL" == "0" ]] && echo true || echo false)
+              export EP_STORAGE__RAFT__ADDR=0.0.0.0:{{ .Values.raft.port }}
+              export EP_STORAGE__RAFT__ADVERTISE_ADDR="${HOSTNAME}.{{ include "chipervault.headlessFqdn" . }}:{{ .Values.raft.port }}"
+
+              ARGS=(start --config /etc/chipervault/config.yaml --keys {{ .Values.bootstrap.keyPath }})
+              if [[ "$POD_ORDINAL" == "0" ]]; then
+                ARGS+=(--bootstrap --key-path {{ .Values.bootstrap.keyPath }})
+              fi
+              exec /usr/local/bin/chipervault "${ARGS[@]}"
+          env:
+            - name: EP_LICENSE__FILE
+              value: /var/run/chipervault/license.pem
+            - name: EP_LOG__LEVEL
+              value: {{ .Values.logLevel | default "info" | quote }}
+            - name: EP_LOG__FORMAT
+              value: {{ .Values.logFormat | default "pretty" | quote }}
+            - name: EP_TRACING__ENABLED
+              value: "false"
+            - name: EP_SERVER__LISTEN
+              value: 0.0.0.0:{{ .Values.server.httpPort }}
+            - name: EP_SERVER__METRICS_ENABLED
+              value: {{ .Values.server.metricsEnabled | quote }}
+            - name: EP_SERVER__COOKIE_SECURE
+              value: {{ .Values.server.cookieSecure | quote }}
+            - name: EP_STORAGE__DRIVER
+              value: {{ .Values.storage.driver | quote }}
+            - name: EP_STORAGE__SEARCH__DRIVER
+              value: tantivy
+            - name: EP_STORAGE__CACHE__DRIVER
+              value: memory
+            - name: EP_STORAGE__RAFT__ENABLED
+              value: {{ .Values.raft.enabled | quote }}
+            - name: EP_STORAGE__RAFT__JOIN_SEEDS
+              value: "{{ include "chipervault.fullname" . }}-0.{{ include "chipervault.headlessFqdn" . }}:{{ .Values.raft.port }}"
+            - name: EP_STORAGE__RAFT__SYNC_LOG_WRITES
+              value: {{ .Values.raft.syncLogWrites | quote }}
+            - name: EP_STORAGE__RAFT__HEARTBEAT_INTERVAL_MS
+              value: {{ .Values.raft.heartbeatIntervalMs | quote }}
+            - name: EP_STORAGE__RAFT__ELECTION_TIMEOUT_MIN_MS
+              value: {{ .Values.raft.electionTimeoutMinMs | quote }}
+            - name: EP_STORAGE__RAFT__ELECTION_TIMEOUT_MAX_MS
+              value: {{ .Values.raft.electionTimeoutMaxMs | quote }}
+            - name: EP_STORAGE__RAFT__SNAPSHOT_THRESHOLD
+              value: {{ .Values.raft.snapshotThreshold | quote }}
+            - name: EP_STORAGE__RAFT__COMPRESSION
+              value: {{ .Values.raft.compression | quote }}
+            - name: EP_STORAGE__RAFT__SELF_REGISTER_TIMEOUT_SECS
+              value: {{ .Values.raft.selfRegisterTimeoutSecs | quote }}
+            - name: EP_RAFT_INITIAL_QUORUM_TIMEOUT_SECS
+              value: {{ .Values.quorumWaitTimeoutSecs | quote }}
+            - name: EP_RAFT_INITIAL_SYNC_TIMEOUT_SECS
+              value: {{ .Values.initialSyncTimeoutSecs | quote }}
+            - name: ROOT_PASS
+              valueFrom:
+                secretKeyRef:
+                  {{- include "chipervault.rootPasswordEnv" . | nindent 18 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.server.httpPort }}
+            - name: raft
+              containerPort: {{ .Values.raft.port }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /api/v1/cluster/info
+              port: http
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/run/chipervault/embedded
+            - name: config
+              mountPath: /etc/chipervault
+              readOnly: true
+            - name: license
+              mountPath: /var/run/chipervault/license.pem
+              subPath: {{ .Values.license.secretKey }}
+              readOnly: true
+            {{- if and .Values.raft.enabled (gt (int .Values.replicaCount) 1) }}
+            - name: shares
+              mountPath: {{ dir .Values.bootstrap.keyPath }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "chipervault.fullname" . }}-config
+        - name: license
+          secret:
+            secretName: {{ .Values.license.existingSecret }}
+        {{- if and .Values.raft.enabled (gt (int .Values.replicaCount) 1) }}
+        - name: shares
+          persistentVolumeClaim:
+            claimName: {{ include "chipervault.fullname" . }}-shares
+        {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.storage.dataVolumeClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.storage.dataVolumeSize }}

@@ -1,0 +1,51 @@
+{{- if .Values.haproxy.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "chipervault.fullname" . }}-haproxy
+  labels:
+    {{- include "chipervault.labels" . | nindent 4 }}
+    app.kubernetes.io/component: haproxy
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      {{- include "chipervault.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: haproxy
+  template:
+    metadata:
+      labels:
+        {{- include "chipervault.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: haproxy
+    spec:
+      containers:
+        - name: haproxy
+          image: "{{ .Values.haproxy.image.repository }}:{{ .Values.haproxy.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: api
+              containerPort: {{ .Values.haproxy.service.port }}
+            {{- if .Values.haproxy.stats.enabled }}
+            - name: stats
+              containerPort: {{ .Values.haproxy.stats.port }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /
+              port: {{- if .Values.haproxy.stats.enabled }} stats {{- else }} api {{- end }}
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /usr/local/etc/haproxy
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "chipervault.fullname" . }}-haproxy
+{{- end }}

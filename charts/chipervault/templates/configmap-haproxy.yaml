@@ -1,0 +1,52 @@
+{{- if .Values.haproxy.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "chipervault.fullname" . }}-haproxy
+  labels:
+    {{- include "chipervault.labels" . | nindent 4 }}
+data:
+  haproxy.cfg: |
+    global
+        log stdout format raw local0 info
+        maxconn 4096
+
+    defaults
+        log     global
+        mode    http
+        option  httplog
+        option  dontlognull
+        option  redispatch
+        retries 3
+        timeout connect 5s
+        timeout client  60s
+        timeout server  60s
+
+    # Leader-pinned API: a node passes the check only while it answers
+    # cluster/info with sealed:false AND is_leader:true — standbys stay out
+    # of rotation and the new leader takes over within one check interval.
+    frontend api
+        bind *:{{ .Values.haproxy.service.port }}
+        mode http
+        default_backend api_nodes
+
+    backend api_nodes
+        mode http
+        option httpchk GET /api/v1/cluster/info
+        http-check expect status 200
+        http-check expect rstring "\"sealed\":false"
+        http-check expect rstring "\"is_leader\":true"
+        default-server inter {{ .Values.haproxy.checkIntervalSeconds }}s fall 1 rise 1
+        {{- range $i, $e := until (int $.Values.replicaCount) }}
+        server node{{ $i }} {{ include "chipervault.fullname" $ }}-{{ $i }}.{{ include "chipervault.headlessFqdn" $ }}:{{ $.Values.server.httpPort }} check
+        {{- end }}
+
+    {{- if .Values.haproxy.stats.enabled }}
+    frontend stats
+        bind *:{{ .Values.haproxy.stats.port }}
+        mode http
+        stats enable
+        stats uri /
+        stats refresh 5s
+    {{- end }}
+{{- end }}

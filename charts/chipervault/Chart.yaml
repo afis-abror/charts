@@ -1,0 +1,13 @@
+apiVersion: v2
+name: chipervault
+description: ChiperVault KMS — 3-node Raft HA cluster with leader-pinned API routing.
+type: application
+version: 0.1.0
+appVersion: "0.1.9"
+keywords:
+  - kms
+  - vault
+  - raft
+  - encryption
+maintainers:
+  - name: ChiperVault

@@ -1,0 +1,17 @@
+ChiperVault {{ .Chart.AppVersion }} — {{ .Values.replicaCount }}-node raft cluster.
+
+1. Wait for the cluster to form:
+   kubectl get pods -l app.kubernetes.io/name=chipervault -w
+
+2. API through the leader-pinned endpoint:
+{{- if .Values.haproxy.enabled }}
+   kubectl port-forward svc/{{ include "chipervault.fullname" . }} {{ .Values.haproxy.service.port }}:{{ .Values.haproxy.service.port }}
+   curl http://127.0.0.1:{{ .Values.haproxy.service.port }}/api/v1/cluster/info
+{{- else }}
+   kubectl port-forward {{ include "chipervault.fullname" . }}-0 {{ .Values.server.httpPort }}
+{{- end }}
+
+3. Cluster status (leader, members, replication lag):
+   curl -H "Authorization: Bearer <token>" .../api/v1/cluster/raft/status
+
+4. Admin UI: http://127.0.0.1:9191 (login: root)

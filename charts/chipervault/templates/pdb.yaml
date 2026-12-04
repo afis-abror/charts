@@ -1,0 +1,15 @@
+{{- if and .Values.raft.enabled (gt (int .Values.replicaCount) 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "chipervault.fullname" . }}
+  labels:
+    {{- include "chipervault.labels" . | nindent 4 }}
+spec:
+  # Raft write quorum needs a majority: allow at most floor(n/2) voluntary
+  # disruptions (n=3 → 1; n=5 → 2).
+  minAvailable: {{ add (div (int .Values.replicaCount) 2) 1 }}
+  selector:
+    matchLabels:
+      {{- include "chipervault.selectorLabels" . | nindent 6 }}
+{{- end }}
