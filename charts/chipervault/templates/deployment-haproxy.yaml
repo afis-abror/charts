@@ -7,7 +7,7 @@ metadata:
     {{- include "chipervault.labels" . | nindent 4 }}
     app.kubernetes.io/component: haproxy
 spec:
-  replicas: 2
+  replicas: {{ .Values.haproxy.replicas | default 1 }}
   selector:
     matchLabels:
       {{- include "chipervault.selectorLabels" . | nindent 6 }}

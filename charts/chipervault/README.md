@@ -45,7 +45,7 @@ is stable.
 `values-prod.yaml`:
 
 ```yaml
-replicaCount: 3
+replicaCount: 3   # default; pods schedule on any node unless constrained
 
 image:
   repository: afisme/chipervault

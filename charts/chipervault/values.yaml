@@ -65,6 +65,7 @@ license:
 # ─── haproxy leader-pinned API routing ───────────────────────────────────────
 haproxy:
   enabled: true
+  replicas: 1
   image:
     repository: haproxytech/haproxy-alpine
     tag: "2.9"
@@ -118,7 +119,7 @@ securityContext:
 #   nodeAffinity:
 #     hostnames: [k8s-a, k8s-b, k8s-c]
 nodeAffinity:
-  enabled: true
+  enabled: false
   hostnames: []
   # extra:
   #   requiredDuringSchedulingIgnoredDuringExecution:
