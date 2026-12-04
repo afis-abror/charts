@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "chipervault.fullname" . }}-config
+  labels:
+    {{- include "chipervault.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    # All runtime settings are provided via EP_* environment variables
+    # (see the StatefulSet). Kept minimal here on purpose.

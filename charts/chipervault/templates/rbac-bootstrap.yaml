@@ -33,4 +33,7 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "chipervault.fullname" . }}-bootstrap
     namespace: {{ .Release.Namespace }}
+  - kind: ServiceAccount
+    name: {{ include "chipervault.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
 {{- end }}

@@ -12,7 +12,7 @@ metadata:
 spec:
   serviceName: {{ include "chipervault.fullname" . }}-headless
   replicas: {{ .Values.replicaCount }}
-  podManagementPolicy: OrderedReady
+  podManagementPolicy: Parallel
   selector:
     matchLabels:
       {{- include "chipervault.selectorLabels" . | nindent 6 }}
@@ -20,6 +20,7 @@ spec:
     metadata:
       labels:
         {{- include "chipervault.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: vault
       {{- with .Values.podAnnotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
@@ -68,6 +69,7 @@ spec:
             - labelSelector:
                 matchLabels:
                   {{- include "chipervault.selectorLabels" . | nindent 18 }}
+                  app.kubernetes.io/component: vault
               topologyKey: {{ .Values.podAntiAffinity.topologyKey }}
         {{- end }}
       {{- end }}
@@ -86,6 +88,11 @@ spec:
             - -c
             - |
               set -euo pipefail
+              POD_ORDINAL=${HOSTNAME##*-}
+              export EP_STORAGE__RAFT__NODE_ID=$((POD_ORDINAL + 1))
+              export EP_STORAGE__RAFT__IS_BOOTSTRAP_NODE=$([[ "$POD_ORDINAL" == "0" ]] && echo true || echo false)
+              export EP_STORAGE__RAFT__ADDR=0.0.0.0:{{ .Values.raft.port }}
+              export EP_STORAGE__RAFT__ADVERTISE_ADDR="${HOSTNAME}.{{ include "chipervault.headlessFqdn" . }}:{{ .Values.raft.port }}"
               # Ordinal 0 bootstraps the vault once and promotes the shares file
               # into the shared Secret; every node (including 0 on restart)
               # auto-unseals from that Secret (node-0 falls back to its own
@@ -110,10 +117,10 @@ spec:
                   TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
                   API="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT_HTTPS}"
                   DATA=$(jq -Rs . < "$SHARES_OUT")
-                  curl -sf -X POST "$API/api/v1/namespaces/$NS/secrets" \
+                  curl -skf -X POST "$API/api/v1/namespaces/$NS/secrets" \
                     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
                     -d "{\"metadata\":{\"name\":\"{{ include "chipervault.fullname" . }}-shares\"},\"stringData\":{\"root_key.json\":$DATA}}" \
-                  || curl -sf -X PATCH "$API/api/v1/namespaces/$NS/secrets/{{ include "chipervault.fullname" . }}-shares" \
+                  || curl -skf -X PATCH "$API/api/v1/namespaces/$NS/secrets/{{ include "chipervault.fullname" . }}-shares" \
                     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/strategic-merge-patch+json" \
                     -d "{\"stringData\":{\"root_key.json\":$DATA}}"
                   echo "shares secret up to date"
@@ -176,8 +183,9 @@ spec:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 30
-            periodSeconds: 10
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            failureThreshold: 12
           readinessProbe:
             httpGet:
               path: /api/v1/cluster/info
@@ -211,6 +219,7 @@ spec:
         - name: shares
           secret:
             secretName: {{ include "chipervault.fullname" . }}-shares
+            optional: true
             items:
               - key: root_key.json
                 path: {{ base .Values.bootstrap.keyPath }}
