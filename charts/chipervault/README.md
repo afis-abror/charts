@@ -10,8 +10,8 @@ is stable.
 ## Prerequisites
 
 - Any RWO storage class works: shares live in a k8s Secret, not a volume.
-  No ReadWriteMany requirement.
-- License secret: `kubectl create secret generic chipervault-license --from-file=license.pem=./license.pem`
+  No ReadWriteMany requirement. Check yours: `kubectl get sc`.
+- License secret (create before installing, see step 2).
 - Default image: `afisme/chipervault:latest` (`imagePullPolicy: Always`).
   Override repository/tag via `--set image.repository=... --set image.tag=...`.
 - Node selection (`values.yaml`): `nodeAffinity.hostnames` = hostname
@@ -20,19 +20,125 @@ is stable.
 
 ## Install
 
-    helm install chipervault ./charts/chipervault -f values-prod.yaml
+### 1. Add the Helm repo
 
-Single-node (no HA, `sync_log_writes` forced recommended):
+    helm repo add chipervault https://raw.githubusercontent.com/afis-abror/charts/main
+    helm repo update
+    helm search repo chipervault
 
-    helm install chipervault ./charts/chipervault --set replicaCount=1 --set raft.syncLogWrites=true
+### 2. Create namespace, license and image-pull secrets
 
-## API access
+    kubectl create namespace chipervault
 
-Leader-pinned through haproxy (default) on service port 9191; stats on 8404.
+    # License (required):
+    kubectl -n chipervault create secret generic chipervault-license \
+      --from-file=license.pem=./licenses/client/trial_cert.pem
 
-## Upgrading replicas
+    # Registry credentials (required for a private image registry):
+    kubectl -n chipervault create secret docker-registry regcred \
+      --docker-server=registry.example.com \
+      --docker-username=... \
+      --docker-password=...
 
-Adding replicas (`--set replicaCount=4`) re-runs the StatefulSet scale-out:
-the new pod joins as a learner and is promoted automatically. Removing
-replicas requires removing the member from raft first (admin API
-`DELETE /api/v1/cluster/raft/members`) before scaling the StatefulSet down.
+### 3. Prepare a values file
+
+`values-prod.yaml`:
+
+```yaml
+replicaCount: 3
+
+image:
+  repository: afisme/chipervault
+  tag: "latest"
+  pullPolicy: Always
+
+storage:
+  dataVolumeClass: upcloud-block-storage-maxiops   # your RWO storage class
+  dataVolumeSize: 10Gi
+
+# Pin pods to specific worker nodes (kubernetes.io/hostname values):
+nodeAffinity:
+  hostnames:
+    - worker-node-1
+    - worker-node-2
+    - worker-node-3
+```
+
+### 4. Install
+
+    helm install chipervault chipervault/chipervault \
+      -n chipervault -f values-prod.yaml
+
+### 5. Watch the bootstrap
+
+    kubectl -n chipervault get pods -w
+
+Expected order (Parallel pod management — all pods start together):
+
+1. `chipervault-0` bootstraps the vault, writes the shares file to its data
+   volume, then promotes it into the Secret `chipervault-shares` (may take
+   1–2 minutes on first PVC provisioning + raft election).
+2. All nodes unseal from that Secret and join the raft cluster; the
+   autopilot promotes learners to voters.
+3. `haproxy` pods go Ready once node DNS names resolve.
+
+If ordinal 0 wins the unseal race before its push completes on the very
+first boot, unseal it once by hand (subsequent restarts auto-unseal):
+
+    # take 3 shares from the Secret (threshold 3 of 5):
+    kubectl -n chipervault get secret chipervault-shares \
+      -o jsonpath='{.data.root_key\.json}' | base64 -d > shares.json
+
+    S0=$(jq -r '.[0].data' shares.json); S1=$(jq -r '.[1].data' shares.json); S2=$(jq -r '.[2].data' shares.json)
+    kubectl -n chipervault exec chipervault-0 -- curl -s -X POST \
+      http://localhost:9191/api/v1/cluster/unseal \
+      -H 'Content-Type: application/json' \
+      -d "{\"shares\":[\"$S0\",\"$S1\",\"$S2\"]}"
+
+### 6. Verify
+
+    kubectl -n chipervault exec chipervault-0 -- \
+      curl -s http://localhost:9191/api/v1/cluster/info
+    # {"sealed":false,"is_leader":true,...}
+
+## Access
+
+- API/UI: leader-pinned through haproxy — `service/chipervault` port 9191.
+  Local test: `kubectl -n chipervault port-forward svc/chipervault 9191:9191`
+- HAProxy stats: port 8404 (configurable in values).
+
+## Operations
+
+### Uninstall (destroys the CMK — all encrypted data becomes unreadable)
+
+    helm uninstall chipervault -n chipervault
+    kubectl -n chipervault delete pvc -l app.kubernetes.io/name=chipervault   # CMK/raft data
+    kubectl -n chipervault delete secret chipervault-shares                   # Shamir shares
+
+### Scale out
+
+`helm upgrade ... --set replicaCount=4` — the new pod joins as a learner and
+is promoted automatically.
+
+### Scale in
+
+Remove the member from raft first (admin API
+`DELETE /api/v1/cluster/raft/members`), then scale the StatefulSet down.
+
+## Repo maintenance
+
+Repackage after editing the chart:
+
+    helm package charts/chipervault -d packaged
+    cp packaged/chipervault-0.1.0.tgz .
+    helm repo index . --url https://raw.githubusercontent.com/afis-abror/charts/main
+    helm repo index packaged --url https://raw.githubusercontent.com/afis-abror/charts/main/packaged
+    git add . && git commit && git push
+
+## Rancher
+
+- **Apps & Marketplace**: cluster → Apps → Repositories → Create →
+  `http(s) URL` → `https://raw.githubusercontent.com/afis-abror/charts/main`
+  (branch `main`). The chart appears under Apps → Charts.
+- **Fleet**: point a GitRepo at this repo — `fleet.yaml` in the repo root
+  renders `charts/chipervault` directly.
