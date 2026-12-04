@@ -1,0 +1,14 @@
+# Fleet deployment for the chipervault chart.
+#
+# Point a Fleet GitRepo at this repository; this file controls what Fleet
+# deploys from it. `helm.chart` is the in-repo chart DIRECTORY (source),
+# not the packaged tgz — Fleet renders it directly.
+
+defaultNamespace: chipervault
+
+helm:
+  chart: ./charts/chipervault
+  # valuesFiles:
+  #   - values-prod.yaml
+
+# Fleet tracks the release; diff + rollback from the Fleet UI.
