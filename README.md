@@ -5,7 +5,7 @@ Helm charts repository.
 ## Add as a Helm repo
 
 ```
-helm repo add chipervault https://raw.githubusercontent.com/afis-abror/charts/main/packaged
+helm repo add chipervault https://raw.githubusercontent.com/afis-abror/charts/main
 helm repo update
 helm search repo chipervault
 ```
@@ -31,7 +31,7 @@ packaged/              packaged .tgz + index.yaml (helm repo index)
 
 ```
 helm package charts/<chart> -d packaged
-helm repo index packaged --url https://raw.githubusercontent.com/afis-abror/charts/main/packaged
+helm repo index packaged --url https://raw.githubusercontent.com/afis-abror/charts/main
 git add . && git commit && git push
 ```
 
@@ -40,7 +40,7 @@ git add . && git commit && git push
 Cluster → Apps → Repositories → Create → type `http(s) URL` target:
 
 ```
-https://raw.githubusercontent.com/afis-abror/charts/main/packaged
+https://raw.githubusercontent.com/afis-abror/charts/main
 ```
 
 The chart then appears under Apps → Charts for one-click install/upgrade.
