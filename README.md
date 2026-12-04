@@ -5,15 +5,15 @@ Helm charts repository.
 ## Add as a Helm repo
 
 ```
-helm repo add bigbox https://raw.githubusercontent.com/afis-abror/charts/main/packaged
+helm repo add chipervault https://raw.githubusercontent.com/afis-abror/charts/main/packaged
 helm repo update
-helm search repo bigbox
+helm search repo chipervault
 ```
 
 ## Install ChiperVault
 
 ```
-helm install chipervault bigbox/chipervault -f values-prod.yaml
+helm install chipervault chipervault/chipervault -f values-prod.yaml
 ```
 
 Default image: `afisme/chipervault:latest` (`pullPolicy: Always`).
