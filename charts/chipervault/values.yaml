@@ -45,7 +45,7 @@ storage:
   driver: embedded
   # PVC template for each replica's embedded RocksDB + raft log.
   # Size generously: raft log + tantivy index + snapshots.
-  dataVolumeSize: 10Gi
+  dataVolumeSize: 1Gi
   # Storage class for per-pod data. Leave empty for cluster default.
   dataVolumeClass: longhorn
 

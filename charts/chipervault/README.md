@@ -142,3 +142,82 @@ Repackage after editing the chart:
   (branch `main`). The chart appears under Apps → Charts.
 - **Fleet**: point a GitRepo at this repo — `fleet.yaml` in the repo root
   renders `charts/chipervault` directly.
+
+## All overrides via `--set` (no values file needed)
+
+Every option in `values.yaml` is overridable on the command line.
+
+Image & registry:
+
+    --set image.repository=afisme/chipervault --set image.tag=latest --set image.pullPolicy=Always
+    --set imagePullSecrets[0].name=regcred
+
+Cluster size:
+
+    --set replicaCount=3                     # 1 = standalone (add --set raft.syncLogWrites=true)
+    --set podAntiAffinity.enabled=false      # allow 2 pods on one node (2-node clusters)
+
+Node selection (default OFF — pods go to any node):
+
+    --set nodeAffinity.enabled=true --set nodeAffinity.hostnames={a,b}   # pin to nodes a, b
+    --set nodeSelector.disk=ssd                                          # by label
+    --set 'tolerations[0].key=dedicated' --set 'tolerations[0].operator=Exists'
+
+Storage (per-pod data PVC; default 1Gi, class `longhorn`):
+
+    --set storage.dataVolumeSize=10Gi
+    --set storage.dataVolumeClass=upcloud-block-storage-maxiops   # or "" for cluster default
+
+ha proxy:
+
+    --set haproxy.enabled=false              # disable leader-pinned routing entirely
+    --set haproxy.replicas=2
+    --set haproxy.service.type=LoadBalancer --set haproxy.service.port=80
+    --set haproxy.stats.enabled=false
+    --set haproxy.checkIntervalSeconds=5
+
+Server:
+
+    --set server.httpPort=9191
+    --set server.metricsEnabled=false
+    --set server.cookieSecure=false          # for plain-HTTP behind non-TLS LB
+
+Raft tuning:
+
+    --set raft.port=9300
+    --set raft.heartbeatIntervalMs=250 --set raft.electionTimeoutMinMs=750 --set raft.electionTimeoutMaxMs=1500
+    --set raft.snapshotThreshold=500 --set raft.compression=zstd
+    --set raft.syncLogWrites=true            # single-node durability
+    --set raft.selfRegisterTimeoutSecs=300
+
+Bootstrap & timeouts:
+
+    --set bootstrap.sharesTotal=5 --set bootstrap.sharesThreshold=3
+    --set quorumWaitTimeoutSecs=300 --set initialSyncTimeoutSecs=300
+
+Root password (first unseal only; prefer an existing secret):
+
+    --set rootPassword=changeme
+    --set rootPasswordExistingSecret=my-rootpass --set rootPasswordSecretKey=ROOT_PASS
+
+License:
+
+    --set license.existingSecret=my-license --set license.secretKey=tls.crt
+
+Resources & pods:
+
+    --set resources.requests.cpu=250m --set resources.requests.memory=256Mi --set resources.limits.memory=1Gi
+    --set podAnnotations.prometheus\.io/scrape=true
+    --set podSecurityContext.runAsUser=1000
+    --set priorityClassName=system-cluster-critical
+    --set serviceAccount.create=true --set serviceAccount.name=cv
+    --set logLevel=debug --set logFormat=json
+    --set nameOverride=cv --set fullnameOverride=my-vault
+
+Combined example — 3 nodes pinned, big volumes, LoadBalancer:
+
+    helm install chipervault chipervault/chipervault -n chipervault \
+      --set replicaCount=3 \
+      --set nodeAffinity.enabled=true --set nodeAffinity.hostnames={node-a,node-b,node-c} \
+      --set storage.dataVolumeSize=50Gi --set storage.dataVolumeClass=upcloud-block-storage-maxiops \
+      --set haproxy.service.type=LoadBalancer
