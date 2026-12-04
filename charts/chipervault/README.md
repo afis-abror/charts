@@ -1,15 +1,16 @@
 # ChiperVault Helm Chart
 
 3-node (default) Raft HA cluster. StatefulSet ordinal drives per-node
-identity: ordinal 0 bootstraps the vault and writes Shamir shares to a
-shared ReadWriteMany PVC; every other pod mounts the same file for
-auto-unseal and joins the cluster as a learner — the membership autopilot
-promotes it to a voter once replication is stable.
+identity: ordinal 0 bootstraps the vault once and promotes the Shamir
+shares into the `<fullname>-shares` k8s Secret; every node — including 0
+on restart — auto-unseals from that Secret and joins the cluster as a
+learner. The membership autopilot promotes it to a voter once replication
+is stable.
 
 ## Prerequisites
 
-- Storage class with `ReadWriteMany` support for the shares PVC
-  (NFS, EFS, CephFS, ...). Per-pod data (`data` PVC) only needs RWO.
+- Any RWO storage class works: shares live in a k8s Secret, not a volume.
+  No ReadWriteMany requirement.
 - License secret: `kubectl create secret generic chipervault-license --from-file=license.pem=./license.pem`
 - Default image: `afisme/chipervault:latest` (`imagePullPolicy: Always`).
   Override repository/tag via `--set image.repository=... --set image.tag=...`.

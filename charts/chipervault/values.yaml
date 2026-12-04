@@ -31,9 +31,9 @@ raft:
   selfRegisterTimeoutSecs: 0
 
 # ─── Vault bootstrap ─────────────────────────────────────────────────────────
-# Ordinal 0 bootstraps the vault and writes shares to the shared secret dir;
-# every other pod auto-unseals from the same file. Requires a
-# ReadWriteMany-capable volume class (NFS, EFS, CephFS, ...).
+# Ordinal 0 bootstraps the vault and promotes the Shamir shares into the
+# `<fullname>-shares` Secret; every node auto-unseals from that Secret.
+# No ReadWriteMany storage required — RWO data volumes are enough.
 bootstrap:
   keyPath: /var/run/chipervault/secret/root_key.json
   # Shamir shares config passed to vault bootstrap.
@@ -48,9 +48,6 @@ storage:
   dataVolumeSize: 10Gi
   # Storage class for per-pod data. Leave empty for cluster default.
   dataVolumeClass: longhorn
-  # Storage class for the shared unseal-shares volume. MUST support RWX.
-  secretVolumeClass: longhorn
-  secretVolumeSize: 1Gi
 
 # ─── Server / API ─────────────────────────────────────────────────────────────
 server:

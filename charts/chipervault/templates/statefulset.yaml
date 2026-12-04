@@ -86,15 +86,38 @@ spec:
             - -c
             - |
               set -euo pipefail
-              POD_ORDINAL=${HOSTNAME##*-}
-              export EP_STORAGE__RAFT__NODE_ID=$((POD_ORDINAL + 1))
-              export EP_STORAGE__RAFT__IS_BOOTSTRAP_NODE=$([[ "$POD_ORDINAL" == "0" ]] && echo true || echo false)
-              export EP_STORAGE__RAFT__ADDR=0.0.0.0:{{ .Values.raft.port }}
-              export EP_STORAGE__RAFT__ADVERTISE_ADDR="${HOSTNAME}.{{ include "chipervault.headlessFqdn" . }}:{{ .Values.raft.port }}"
-
-              ARGS=(start --config /etc/chipervault/config.yaml --keys {{ .Values.bootstrap.keyPath }})
-              if [[ "$POD_ORDINAL" == "0" ]]; then
-                ARGS+=(--bootstrap --key-path {{ .Values.bootstrap.keyPath }})
+              # Ordinal 0 bootstraps the vault once and promotes the shares file
+              # into the shared Secret; every node (including 0 on restart)
+              # auto-unseals from that Secret (node-0 falls back to its own
+              # shares file before the Secret exists).
+              SHARES_OUT=/var/run/chipervault/embedded/root_key.json
+              KEYS_IN={{ .Values.bootstrap.keyPath }}
+              if [[ ! -s "$KEYS_IN" && -s "$SHARES_OUT" ]]; then
+                KEYS_IN="$SHARES_OUT"
+              fi
+              ARGS=(start --config /etc/chipervault/config.yaml --keys "$KEYS_IN")
+              if [[ "$POD_ORDINAL" == "0" && ! -s "$SHARES_OUT" ]]; then
+                ARGS+=(--bootstrap --key-path "$SHARES_OUT")
+                (
+                  # Wait for bootstrap to write the shares, then promote the
+                  # file into the shared Secret all nodes unseal from.
+                  for _ in $(seq 1 60); do
+                    [[ -s "$SHARES_OUT" ]] && break
+                    sleep 2
+                  done
+                  [[ -s "$SHARES_OUT" ]] || exit 1
+                  NS=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)
+                  TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
+                  API="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT_HTTPS}"
+                  DATA=$(jq -Rs . < "$SHARES_OUT")
+                  curl -sf -X POST "$API/api/v1/namespaces/$NS/secrets" \
+                    -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+                    -d "{\"metadata\":{\"name\":\"{{ include "chipervault.fullname" . }}-shares\"},\"stringData\":{\"root_key.json\":$DATA}}" \
+                  || curl -sf -X PATCH "$API/api/v1/namespaces/$NS/secrets/{{ include "chipervault.fullname" . }}-shares" \
+                    -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/strategic-merge-patch+json" \
+                    -d "{\"stringData\":{\"root_key.json\":$DATA}}"
+                  echo "shares secret up to date"
+                ) &
               fi
               exec /usr/local/bin/chipervault "${ARGS[@]}"
           env:
@@ -175,6 +198,7 @@ spec:
             {{- if and .Values.raft.enabled (gt (int .Values.replicaCount) 1) }}
             - name: shares
               mountPath: {{ dir .Values.bootstrap.keyPath }}
+              readOnly: true
             {{- end }}
       volumes:
         - name: config
@@ -185,8 +209,11 @@ spec:
             secretName: {{ .Values.license.existingSecret }}
         {{- if and .Values.raft.enabled (gt (int .Values.replicaCount) 1) }}
         - name: shares
-          persistentVolumeClaim:
-            claimName: {{ include "chipervault.fullname" . }}-shares
+          secret:
+            secretName: {{ include "chipervault.fullname" . }}-shares
+            items:
+              - key: root_key.json
+                path: {{ base .Values.bootstrap.keyPath }}
         {{- end }}
   volumeClaimTemplates:
     - metadata:
