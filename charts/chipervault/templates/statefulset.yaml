@@ -114,10 +114,10 @@ spec:
                 [[ -s "$SHARES_OUT" ]] || { echo "bootstrap failed"; exit 1; }
                 # Promote shares into the shared Secret (idempotent).
                 DATA=$(jq -Rs . < "$SHARES_OUT")
-                curl -sk -X POST "$API/api/v1/namespaces/$NS/secrets" \
+                curl -skf -X POST "$API/api/v1/namespaces/$NS/secrets" \
                   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
                   -d "{\"metadata\":{\"name\":\"$SECRET\"},\"stringData\":{\"root_key.json\":$DATA}}" \
-                || curl -sk -X PATCH "$API/api/v1/namespaces/$NS/secrets/$SECRET" \
+                || curl -skf -X PATCH "$API/api/v1/namespaces/$NS/secrets/$SECRET" \
                   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/strategic-merge-patch+json" \
                   -d "{\"stringData\":{\"root_key.json\":$DATA}}"
                 echo "shares secret up to date"
@@ -230,14 +230,15 @@ spec:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 60
+            initialDelaySeconds: 120
             periodSeconds: 15
-            failureThreshold: 12
+            failureThreshold: 30
           readinessProbe:
             httpGet:
               path: /api/v1/cluster/info
               port: http
             periodSeconds: 5
+            failureThreshold: 30
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
