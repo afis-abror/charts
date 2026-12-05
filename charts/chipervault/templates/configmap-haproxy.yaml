@@ -22,16 +22,16 @@ data:
         timeout client  60s
         timeout server  60s
 
-resolvers k8s
-    # Pod IPs change on restart — re-resolve continuously, never hold a
-    # stale address. init-addr none lets haproxy start before pods exist.
-    parse-resolv-conf on
-    hold valid 1s
-    hold nx 1s
-    hold timeout 1s
-    hold refused 1s
-    hold other 1s
-    accepted_payload_size 8192
+    resolvers k8s
+        # Pod IPs change on restart — re-resolve continuously, never hold a
+        # stale address. init-addr none lets haproxy start before pods exist.
+        parse-resolv-conf on
+        hold valid 1s
+        hold nx 1s
+        hold timeout 1s
+        hold refused 1s
+        hold other 1s
+        accepted_payload_size 8192
 
     # Leader-pinned API: a node passes the check only while it answers
     # cluster/info with sealed:false AND is_leader:true — standbys stay out
