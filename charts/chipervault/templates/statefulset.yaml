@@ -95,12 +95,18 @@ spec:
                 # enabled — compose parity, so the CMK lands in the raft log).
                 exit 0
               fi
-              # Wait for ordinal 0 to publish the shares Secret.
-              for _ in $(seq 1 120); do
-                [[ -s "$KEYS_IN" ]] && { echo "shares available"; exit 0; }
+              # Compose parity (depends_on: healthy): wait until ordinal 0
+              # is fully up — shares Secret populated AND HTTP answering —
+              # then join the stable leader.
+              SEED={{ include "chipervault.fullname" . }}-0.{{ include "chipervault.headlessFqdn" . }}:{{ .Values.server.httpPort }}
+              for _ in $(seq 1 150); do
+                if curl -skf -o /dev/null "http://$SEED/api/v1/cluster/info" \
+                  && [[ -s "$KEYS_IN" ]]; then
+                  echo "ordinal 0 ready; joining"; exit 0
+                fi
                 sleep 2
               done
-              echo "shares never became available"; exit 1
+              echo "ordinal 0 never became ready"; exit 1
           volumeMounts:
             {{- if and .Values.raft.enabled (gt (int .Values.replicaCount) 1) }}
             - name: shares
