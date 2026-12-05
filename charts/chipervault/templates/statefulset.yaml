@@ -230,15 +230,15 @@ spec:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 120
-            periodSeconds: 15
-            failureThreshold: 30
+            initialDelaySeconds: 300
+            periodSeconds: 10
+            failureThreshold: 60
           readinessProbe:
             httpGet:
               path: /api/v1/cluster/info
               port: http
-            periodSeconds: 5
-            failureThreshold: 30
+            periodSeconds: 10
+            failureThreshold: 60
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
