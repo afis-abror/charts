@@ -125,6 +125,54 @@ is promoted automatically.
 Remove the member from raft first (admin API
 `DELETE /api/v1/cluster/raft/members`), then scale the StatefulSet down.
 
+### Failover test
+
+Verify the cluster survives leader loss with zero downtime. haproxy routes
+only to `sealed:false && is_leader:true` nodes and re-resolves pod DNS every
+second (chart >= 0.1.10), so a restarted pod rejoins automatically.
+
+    # 1. Find the current leader:
+    for n in 0 1 2; do
+      echo -n "node$n: "
+      kubectl -n chipervault exec chipervault-$n -- \
+        curl -s http://localhost:9191/api/v1/cluster/info
+      echo
+    done
+    # nodeX: {"sealed":false,...,"is_leader":true}
+
+    # 2. Delete the leader pod:
+    kubectl -n chipervault delete pod chipervault-X
+
+    # 3. Immediately check the API through the LoadBalancer — a surviving
+    #    node takes over within one election timeout (~1.5-3s + haproxy
+    #    check interval); LB answers 200 throughout:
+    curl -s http://<LB-IP>:9191/api/v1/cluster/info
+    # {"sealed":false,...,"is_leader":true}   <- a new leader
+
+    # 4. Watch the deleted pod come back and rejoin as a learner, then be
+    #    promoted back to voter by the autopilot (~2 minutes):
+    kubectl -n chipervault get pods -w
+
+    # 5. Confirm three voters again:
+    for n in 0 1 2; do
+      echo -n "node$n: "
+      kubectl -n chipervault exec chipervault-$n -- \
+        curl -s http://localhost:9191/api/v1/cluster/info
+      echo
+    done
+
+Expected result: API never returns 503 during the whole cycle; only brief
+503s would appear if ALL nodes were down at once.
+
+What makes this work:
+
+- raft elects a new leader from the remaining voters (quorum 2 of 3)
+- the restarted pod re-registers as a learner and replays/syncs the raft
+  log (CMK included — bootstrap wrote it through raft)
+- haproxy `resolvers k8s` + `init-addr none` re-resolve the pod's NEW IP
+  after restart (static resolution once at startup was the cause of the
+  permanent 503 after leader deletion in charts < 0.1.10)
+
 ## Extra environment variables
 
 Anything in `docs/CONFIG_ENV.md` (`EP_*`) can be passed through with
