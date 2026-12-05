@@ -223,7 +223,11 @@ Server:
 
     --set server.httpPort=9191
     --set server.metricsEnabled=false
-    --set server.cookieSecure=false          # for plain-HTTP behind non-TLS LB
+    --set server.cookieSecure=false          # for plain-HTTP behind non-TLS LB.
+                                             # Default: false (session cookie would be
+                                             # dropped by browsers over plain HTTP with
+                                             # __Host-auth_token + Secure otherwise).
+                                             # Set true when serving over HTTPS.
 
 Raft tuning:
 

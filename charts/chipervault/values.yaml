@@ -53,7 +53,9 @@ storage:
 server:
   httpPort: 9191
   metricsEnabled: true
-  cookieSecure: true
+  # false = auth cookie works over plain HTTP (no TLS in front). Set true
+  # (cookie becomes __Host-auth_token + Secure) once HTTPS is in place.
+  cookieSecure: false
 
 # ─── License ──────────────────────────────────────────────────────────────────
 # Create the secret first:
