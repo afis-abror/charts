@@ -78,7 +78,7 @@ spec:
         {{- toYaml .Values.nodeSelector | nindent 8 }}
       {{- end }}
       initContainers:
-        - name: bootstrap
+        - name: wait-shares
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext:
@@ -89,65 +89,19 @@ spec:
             - |
               set -euo pipefail
               POD_ORDINAL=${HOSTNAME##*-}
-              SHARES_OUT=/var/run/chipervault/embedded/root_key.json
               KEYS_IN={{ .Values.bootstrap.keyPath }}
-              NS=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)
-              TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
-              API="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT_HTTPS}"
-              SECRET={{ include "chipervault.fullname" . }}-shares
-
               if [[ "$POD_ORDINAL" == "0" ]]; then
-                if [[ ! -s "$SHARES_OUT" ]]; then
-                  echo "bootstrapping vault..."
-                  /usr/local/bin/chipervault start \
-                    --config /etc/chipervault/config.yaml \
-                    --bootstrap --key-path "$SHARES_OUT" \
-                    --keys "$SHARES_OUT" &
-                  BP_PID=$!
-                  for _ in $(seq 1 60); do
-                    [[ -s "$SHARES_OUT" ]] && break
-                    sleep 2
-                  done
-                  kill "$BP_PID" 2>/dev/null || true
-                  wait "$BP_PID" 2>/dev/null || true
-                fi
-                [[ -s "$SHARES_OUT" ]] || { echo "bootstrap failed"; exit 1; }
-                # Promote shares into the shared Secret (idempotent).
-                DATA=$(jq -Rs . < "$SHARES_OUT")
-                curl -skf -X POST "$API/api/v1/namespaces/$NS/secrets" \
-                  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-                  -d "{\"metadata\":{\"name\":\"$SECRET\"},\"stringData\":{\"root_key.json\":$DATA}}" \
-                || curl -skf -X PATCH "$API/api/v1/namespaces/$NS/secrets/$SECRET" \
-                  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/strategic-merge-patch+json" \
-                  -d "{\"stringData\":{\"root_key.json\":$DATA}}"
-                echo "shares secret up to date"
-              else
-                # Wait for ordinal 0 to publish the shares.
-                for _ in $(seq 1 120); do
-                  [[ -s "$KEYS_IN" ]] && { echo "shares available"; exit 0; }
-                  sleep 2
-                done
-                echo "shares never became available"; exit 1
+                # Bootstrap happens in the main container (in-process, raft
+                # enabled — compose parity, so the CMK lands in the raft log).
+                exit 0
               fi
-          env:
-            - name: EP_LICENSE__FILE
-              value: /var/run/chipervault/license.pem
-            - name: EP_LOG__LEVEL
-              value: {{ .Values.logLevel | default "info" | quote }}
-            - name: EP_STORAGE__RAFT__ENABLED
-              value: "false"
-            - name: EP_SERVER__LISTEN
-              value: 127.0.0.1:{{ .Values.server.httpPort }}
+              # Wait for ordinal 0 to publish the shares Secret.
+              for _ in $(seq 1 120); do
+                [[ -s "$KEYS_IN" ]] && { echo "shares available"; exit 0; }
+                sleep 2
+              done
+              echo "shares never became available"; exit 1
           volumeMounts:
-            - name: data
-              mountPath: /var/run/chipervault/embedded
-            - name: config
-              mountPath: /etc/chipervault
-              readOnly: true
-            - name: license
-              mountPath: /var/run/chipervault/license.pem
-              subPath: {{ .Values.license.secretKey }}
-              readOnly: true
             {{- if and .Values.raft.enabled (gt (int .Values.replicaCount) 1) }}
             - name: shares
               mountPath: {{ dir .Values.bootstrap.keyPath }}
@@ -168,9 +122,40 @@ spec:
               export EP_STORAGE__RAFT__IS_BOOTSTRAP_NODE=$([[ "$POD_ORDINAL" == "0" ]] && echo true || echo false)
               export EP_STORAGE__RAFT__ADDR=0.0.0.0:{{ .Values.raft.port }}
               export EP_STORAGE__RAFT__ADVERTISE_ADDR="${HOSTNAME}.{{ include "chipervault.headlessFqdn" . }}:{{ .Values.raft.port }}"
-              # Bootstrap happened in the init container; the shares Secret is
-              # populated by the time this container starts. Every node simply
-              # starts and auto-unseals from the mounted Secret.
+              if [[ "$POD_ORDINAL" == "0" ]]; then
+                # Compose parity: ordinal 0 bootstraps IN-PROCESS with raft
+                # enabled, so the CMK becomes part of the raft log that
+                # followers replicate. Unseal comes from the local shares file
+                # (written before the first unseal attempt, persisted on the
+                # data volume for restarts). A side shell promotes the shares
+                # into the shared Secret for the other replicas.
+                (
+                  SHARES=/var/run/chipervault/embedded/root_key.json
+                  for _ in $(seq 1 120); do
+                    [[ -s "$SHARES" ]] && break
+                    sleep 2
+                  done
+                  [[ -s "$SHARES" ]] || exit 1
+                  NS=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)
+                  TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
+                  API="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT_HTTPS}"
+                  DATA=$(jq -Rs . < "$SHARES")
+                  curl -skf -X POST "$API/api/v1/namespaces/$NS/secrets" \
+                    -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+                    -d "{\"metadata\":{\"name\":\"{{ include "chipervault.fullname" . }}-shares\"},\"stringData\":{\"root_key.json\":$DATA}}" \
+                  || curl -skf -X PATCH "$API/api/v1/namespaces/$NS/secrets/{{ include "chipervault.fullname" . }}-shares" \
+                    -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/strategic-merge-patch+json" \
+                    -d "{\"stringData\":{\"root_key.json\":$DATA}}"
+                  echo "shares secret up to date"
+                ) &
+                exec /usr/local/bin/chipervault start \
+                  --config /etc/chipervault/config.yaml \
+                  --bootstrap \
+                  --key-path /var/run/chipervault/embedded/root_key.json \
+                  --keys /var/run/chipervault/embedded/root_key.json
+              fi
+              # Replicas: the init container already waited for the shares
+              # Secret — unseal from the mounted file.
               exec /usr/local/bin/chipervault start \
                 --config /etc/chipervault/config.yaml \
                 --keys {{ .Values.bootstrap.keyPath }}
