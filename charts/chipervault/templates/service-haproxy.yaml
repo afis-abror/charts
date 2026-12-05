@@ -9,6 +9,7 @@ metadata:
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+spec:
   type: {{ .Values.haproxy.service.type }}
   selector:
     {{- include "chipervault.selectorLabels" . | nindent 4 }}
