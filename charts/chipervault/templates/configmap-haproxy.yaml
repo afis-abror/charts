@@ -22,6 +22,17 @@ data:
         timeout client  60s
         timeout server  60s
 
+resolvers k8s
+    # Pod IPs change on restart — re-resolve continuously, never hold a
+    # stale address. init-addr none lets haproxy start before pods exist.
+    parse-resolv-conf on
+    hold valid 1s
+    hold nx 1s
+    hold timeout 1s
+    hold refused 1s
+    hold other 1s
+    accepted_payload_size 8192
+
     # Leader-pinned API: a node passes the check only while it answers
     # cluster/info with sealed:false AND is_leader:true — standbys stay out
     # of rotation and the new leader takes over within one check interval.
@@ -38,7 +49,7 @@ data:
         http-check expect rstring "\"is_leader\":true"
         default-server inter {{ .Values.haproxy.checkIntervalSeconds }}s fall 1 rise 1
         {{- range $i, $e := until (int $.Values.replicaCount) }}
-        server node{{ $i }} {{ include "chipervault.fullname" $ }}-{{ $i }}.{{ include "chipervault.headlessFqdn" $ }}:{{ $.Values.server.httpPort }} check
+        server node{{ $i }} {{ include "chipervault.fullname" $ }}-{{ $i }}.{{ include "chipervault.headlessFqdn" $ }}:{{ $.Values.server.httpPort }} check resolvers k8s init-addr none
         {{- end }}
 
     {{- if .Values.haproxy.stats.enabled }}
