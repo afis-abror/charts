@@ -257,10 +257,34 @@ Resources & pods:
     --set logLevel=debug --set logFormat=json
     --set nameOverride=cv --set fullnameOverride=my-vault
 
-Combined example — 3 nodes pinned, big volumes, LoadBalancer:
+Full example — 3 nodes pinned, custom image, S3 volume storage, root
+password, log level (S3 creds via extraEnv; see `docs/CONFIG_ENV.md`
+`EP_STORAGE__VOLUME__S3__*`):
 
     helm install chipervault chipervault/chipervault -n chipervault \
       --set replicaCount=3 \
       --set nodeAffinity.enabled=true --set nodeAffinity.hostnames={node-a,node-b,node-c} \
       --set storage.dataVolumeSize=50Gi --set storage.dataVolumeClass=upcloud-block-storage-maxiops \
-      --set haproxy.service.type=LoadBalancer
+      --set haproxy.service.type=LoadBalancer \
+      --set image.repository=afisme/chipervault --set image.tag=0.1.9 --set image.pullPolicy=Always \
+      --set rootPassword='S3cure-R00t-Pass!' \
+      --set logLevel=debug --set logFormat=json \
+      --set extraEnv[0].name=EP_STORAGE__VOLUME__DRIVER --set extraEnv[0].value=s3 \
+      --set extraEnv[1].name=EP_STORAGE__VOLUME__S3__ENDPOINT --set extraEnv[1].value=https://s3.us-east-1.amazonaws.com \
+      --set extraEnv[2].name=EP_STORAGE__VOLUME__S3__BUCKET --set extraEnv[2].value=my-bucket \
+      --set extraEnv[3].name=EP_STORAGE__VOLUME__S3__REGION --set extraEnv[3].value=us-east-1 \
+      --set extraEnv[4].name=EP_STORAGE__VOLUME__S3__ACCESS_KEY_ID --set extraEnv[4].value=AKIA... \
+      --set extraEnv[5].name=EP_STORAGE__VOLUME__S3__SECRET_ACCESS_KEY --set extraEnv[5].value='wJalr...'
+
+Production tip: keep S3 credentials out of the shell — put them in
+`extraEnv` with `valueFrom.secretKeyRef` in a values file instead:
+
+```yaml
+extraEnv:
+  - name: EP_STORAGE__VOLUME__S3__ACCESS_KEY_ID
+    valueFrom:
+      secretKeyRef: { name: s3-creds, key: access-key }
+  - name: EP_STORAGE__VOLUME__S3__SECRET_ACCESS_KEY
+    valueFrom:
+      secretKeyRef: { name: s3-creds, key: secret-key }
+```
