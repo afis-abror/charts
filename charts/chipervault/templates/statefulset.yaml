@@ -212,6 +212,9 @@ spec:
               valueFrom:
                 secretKeyRef:
                   {{- include "chipervault.rootPasswordEnv" . | nindent 18 }}
+          {{- range .Values.extraEnv }}
+            - {{ toJson . }}
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.server.httpPort }}

@@ -73,33 +73,33 @@ nodeAffinity:
 
     kubectl -n chipervault get pods -w
 
-Expected order (Parallel pod management — all pods start together):
+What happens (chart >= 0.1.5):
 
-1. `chipervault-0` bootstraps the vault, writes the shares file to its data
-   volume, then promotes it into the Secret `chipervault-shares` (may take
-   1–2 minutes on first PVC provisioning + raft election).
-2. All nodes unseal from that Secret and join the raft cluster; the
-   autopilot promotes learners to voters.
-3. `haproxy` pods go Ready once node DNS names resolve.
+1. `chipervault-0` main container bootstraps the vault **in-process with raft
+   enabled** — the CMK becomes part of the raft log that followers replicate
+   (same as the sim `docker-compose` topology). Its init container is a no-op.
+2. Replicas' init containers wait until ordinal 0 answers
+   `/api/v1/cluster/info` (HTTP 200) **and** the shares Secret
+   `<fullname>-shares` is populated, then start and auto-unseal from the
+   Secret.
+3. The membership autopilot promotes learners to voters `[1,2,3]`.
+4. haproxy routes only to `sealed:false && is_leader:true` nodes.
 
-If ordinal 0 wins the unseal race before its push completes on the very
-first boot, unseal it once by hand (subsequent restarts auto-unseal):
-
-    # take 3 shares from the Secret (threshold 3 of 5):
-    kubectl -n chipervault get secret chipervault-shares \
-      -o jsonpath='{.data.root_key\.json}' | base64 -d > shares.json
-
-    S0=$(jq -r '.[0].data' shares.json); S1=$(jq -r '.[1].data' shares.json); S2=$(jq -r '.[2].data' shares.json)
-    kubectl -n chipervault exec chipervault-0 -- curl -s -X POST \
-      http://localhost:9191/api/v1/cluster/unseal \
-      -H 'Content-Type: application/json' \
-      -d "{\"shares\":[\"$S0\",\"$S1\",\"$S2\"]}"
+First convergence takes ~2–4 minutes (PVC provisioning + image pull +
+election + database sync). Expect **zero restarts** on the vault pods;
+earlier charts raced the first unseal and required a manual unseal — no
+longer needed.
 
 ### 6. Verify
 
     kubectl -n chipervault exec chipervault-0 -- \
       curl -s http://localhost:9191/api/v1/cluster/info
     # {"sealed":false,"is_leader":true,...}
+
+    # via the Service (leader-pinned):
+    kubectl -n chipervault run t --rm -i --restart=Never \
+      --image=curlimages/curl:8.11.1 -- \
+      curl -s http://chipervault.chipervault.svc:9191/api/v1/cluster/info
 
 ## Access
 
@@ -124,6 +124,47 @@ is promoted automatically.
 
 Remove the member from raft first (admin API
 `DELETE /api/v1/cluster/raft/members`), then scale the StatefulSet down.
+
+## Extra environment variables
+
+Anything in `docs/CONFIG_ENV.md` (`EP_*`) can be passed through with
+`extraEnv` — appended verbatim to the vault container, after the chart's own
+values (chart keys above win):
+
+```yaml
+extraEnv:
+  - name: EP_PROXY__LISTEN
+    value: "0.0.0.0:8443"
+  - name: EP_ENCRYPTION__HSM__ENABLED
+    value: "false"
+  - name: EP_AUDIT__LOG_PATH
+    value: /var/run/chipervault/audit.log
+  - name: MY_SECRET            # valueFrom works too
+    valueFrom:
+      secretKeyRef:
+        name: my-secret
+        key: token
+```
+
+    helm install ... --set 'extraEnv[0].name=EP_PROXY__LISTEN' \
+      --set 'extraEnv[0].value=0.0.0.0:8443'
+
+### Common `EP_*` groups (full list in `docs/CONFIG_ENV.md`)
+
+| Prefix | Area |
+|---|---|
+| `EP_LOG__*` | log level/format/vendor |
+| `EP_SERVER__*` | HTTP listen, metrics, cookies |
+| `EP_STORAGE__*` | driver, data dir, cache, search, raft |
+| `EP_STORAGE__RAFT__*` | raft node id, seeds, TLS, timings |
+| `EP_PROXY__*` | proxy listener/upstreams |
+| `EP_ENCRYPTION__*` | KEK/CMK, HSM |
+| `EP_OAUTH__*` | OAuth providers (e.g. `EP_OAUTH__MICROSOFT__*`) |
+| `EP_AUDIT__*`, `EP_TRACING__*`, `EP_MIGRATION__*`, `EP_LICENSE__*`, `EP_GOSSIP__*`, `EP_MODEL__*` | other subsystems |
+
+Precedence: `extraEnv` entries are appended after the chart's built-in env,
+so chart-managed keys (ports, raft identity, drivers) win — use `extraEnv`
+for keys the chart does not manage.
 
 ## Repo maintenance
 

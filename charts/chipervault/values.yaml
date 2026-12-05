@@ -154,3 +154,16 @@ serviceAccount:
 
 logLevel: info
 logFormat: pretty
+
+# ─── Passthrough environment ─────────────────────────────────────────────────
+# Extra env vars appended verbatim to the vault container. Use EP_* names from
+# docs/CONFIG_ENV.md for anything not exposed above, e.g.:
+#
+# extraEnv:
+#   - name: EP_PROXY__LISTEN
+#     value: "0.0.0.0:8443"
+#   - name: EP_ENCRYPTION__HSM__ENABLED
+#     value: "false"
+#   - name: EP_AUDIT__LOG_PATH
+#     value: /var/run/chipervault/audit.log
+extraEnv: []
