@@ -3,9 +3,9 @@ entries:
   chipervault:
   - apiVersion: v2
     appVersion: 0.1.9
-    created: "2026-12-05T11:56:07.536845578+07:00"
+    created: "2026-12-05T12:08:34.510892613+07:00"
     description: ChiperVault KMS — 3-node Raft HA cluster with leader-pinned API routing.
-    digest: 14f6aa44c169ccce083a219d7a6201484918dfdda5de4b3554766a391174e22d
+    digest: 6385603a60d603fcdf47bb68fa38353b4b24b96c2d85e64a0a9f462318cc3332
     keywords:
     - kms
     - vault
@@ -20,9 +20,9 @@ entries:
     version: 0.1.0
   - apiVersion: v2
     appVersion: 0.1.9
-    created: "2026-12-05T11:56:07.538326539+07:00"
+    created: "2026-12-05T12:08:34.512399943+07:00"
     description: ChiperVault KMS — 3-node Raft HA cluster with leader-pinned API routing.
-    digest: 14f6aa44c169ccce083a219d7a6201484918dfdda5de4b3554766a391174e22d
+    digest: 6385603a60d603fcdf47bb68fa38353b4b24b96c2d85e64a0a9f462318cc3332
     keywords:
     - kms
     - vault
@@ -35,4 +35,4 @@ entries:
     urls:
     - https://raw.githubusercontent.com/afis-abror/charts/main/packaged/chipervault-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-05T11:56:07.535060902+07:00"
+generated: "2026-12-05T12:08:34.509047826+07:00"

@@ -5,7 +5,10 @@ metadata:
   name: {{ include "chipervault.fullname" . }}
   labels:
     {{- include "chipervault.labels" . | nindent 4 }}
-spec:
+  {{- with .Values.haproxy.service.serviceAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   type: {{ .Values.haproxy.service.type }}
   selector:
     {{- include "chipervault.selectorLabels" . | nindent 4 }}

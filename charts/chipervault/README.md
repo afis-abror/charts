@@ -173,6 +173,8 @@ ha proxy:
     --set haproxy.enabled=false              # disable leader-pinned routing entirely
     --set haproxy.replicas=2
     --set haproxy.service.type=LoadBalancer --set haproxy.service.port=80
+    # UpCloud: the free "essentials" LB plan is the chart default
+    # (the CCM's implicit default is the paid "development" plan).
     --set haproxy.stats.enabled=false
     --set haproxy.checkIntervalSeconds=5
 

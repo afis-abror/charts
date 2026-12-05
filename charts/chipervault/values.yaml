@@ -71,7 +71,12 @@ haproxy:
     tag: "2.9"
   service:
     type: ClusterIP
-    # Switch to LoadBalancer/NodePort to expose externally.
+    # UpCloud: free "essentials" LB plan by default (the CCM's implicit
+    # default is the paid "development" plan). Override to change provider
+    # config; irrelevant for ClusterIP/NodePort.
+    serviceAnnotations:
+      service.beta.kubernetes.io/upcloud-load-balancer-config: |
+        {"plan": "essentials"}
     port: 9191
   stats:
     enabled: true
