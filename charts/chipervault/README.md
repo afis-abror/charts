@@ -318,7 +318,7 @@ password, log level (S3 creds via extraEnv; see `docs/CONFIG_ENV.md`
       --set nodeAffinity.enabled=true --set nodeAffinity.hostnames={node-a,node-b,node-c} \
       --set storage.dataVolumeSize=50Gi --set storage.dataVolumeClass=upcloud-block-storage-maxiops \
       --set haproxy.service.type=LoadBalancer \
-      --set image.repository=afisme/chipervault --set image.tag=0.1.9 --set image.pullPolicy=Always \
+      --set image.repository=afisme/chipervault --set image.tag=0.1.11 --set image.pullPolicy=Always \
       --set rootPassword='S3cure-R00t-Pass!' \
       --set logLevel=debug --set logFormat=json \
       --set extraEnv[0].name=EP_STORAGE__VOLUME__DRIVER --set extraEnv[0].value=s3 \
